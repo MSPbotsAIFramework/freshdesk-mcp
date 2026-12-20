@@ -59,6 +59,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "freshdesk_companies_autocomplete": {"name"},
     "freshdesk_companies_delete": ID,
     "freshdesk_agents_list": set(),
+    "freshdesk_agents_autocomplete": {"term"},
     "freshdesk_agents_get": ID,
     "freshdesk_agents_me": set(),
     "freshdesk_agents_create": {"email", "ticket_scope"},

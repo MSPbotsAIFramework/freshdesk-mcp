@@ -590,3 +590,23 @@ async def test_visible_response(monkeypatch, case):
     else:
         assert result["error"]["code"] == "invalid_argument"
     assert len(rec.requests) == (1 if case in ("absent", "oversize") else 2)
+
+
+@pytest.mark.parametrize("case", ["ok", "changed", "empty", "outside", "oversize", "bad_id"])
+async def test_agent_lookup(monkeypatch, case):
+    contact = {"name": "Agent", "email": "a@example.test"}
+    agents = [{"id": 1, "contact": contact, "other": "x" * (21000 if case == "oversize" else 1)}]
+    row = {"id": {"outside": 2, "bad_id": True}.get(case, 1), **contact, "avatar": "hidden"}
+    if case == "changed":
+        row["email"] = "other@example.test"
+    rec = Recorder({"GET agents": [] if case == "empty" else agents, "GET agents/autocomplete": [row]})
+    res = await _call(monkeypatch, rec, "freshdesk_agents_autocomplete", {"term": " A&B ", "page": 2, "perPage": 5})
+    assert dict(rec.requests[0].url.params) == {"page": "2", "per_page": "5"}
+    if case == "oversize":
+        assert res["error"]["code"] == "invalid_argument"
+    else:
+        assert res == ([{"id": 1, **contact}] if case == "ok" else [])
+    if case in {"empty", "oversize"}:
+        assert len(rec.requests) == 1
+    else:
+        assert dict(rec.requests[1].url.params) == {"term": "A&B"}

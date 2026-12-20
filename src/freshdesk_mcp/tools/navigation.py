@@ -70,7 +70,7 @@ DOMAINS: dict[str, tuple[str, list[str]]] = {
     ),
     "agents": (
         "Agents: list, get, me, create, update, delete.",
-        ["freshdesk_agents_list", "freshdesk_agents_get", "freshdesk_agents_me", "freshdesk_agents_create", "freshdesk_agents_update", "freshdesk_agents_delete"],
+        ["freshdesk_agents_list", "freshdesk_agents_autocomplete", "freshdesk_agents_get", "freshdesk_agents_me", "freshdesk_agents_create", "freshdesk_agents_update", "freshdesk_agents_delete"],
     ),
     "groups": (
         "Agent groups: list, get, create, update, delete.",

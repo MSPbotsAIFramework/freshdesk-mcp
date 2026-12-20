@@ -18,6 +18,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+from .._json import MAX_CHARS, compact as encode
 from ..api_client import FreshdeskClient
 from ._common import (
     DESTRUCTIVE_ONCE,
@@ -155,3 +156,39 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
             return {"done": True, "deleted_agent_id": id}
 
         return await run_tool("freshdesk_agents_delete", client_factory, action)
+
+    @mcp.tool(annotations=READ_ONLY, meta={"category": "agents", "tags": ["autocomplete"], "requiresExplicitGrant": False})
+    async def freshdesk_agents_autocomplete(
+        term: Annotated[str, Field(min_length=1, max_length=254, description="Agent name or email prefix.")],
+        page: Page_ = None,
+        perPage: PerPage = None,
+    ) -> str:
+        """Suggest agents by name or email within an existing unfiltered agent list page."""
+
+        async def action(client: FreshdeskClient) -> list:
+            if not term.strip():
+                raise ValueError("Specify a name or email prefix.")
+            params, number, size, start = paging(None, page, perPage)
+            source = page_result("agents", await client.page("agents", params), number, size, start)
+            if len(encode(source)) > MAX_CHARS:
+                raise ValueError("Reduce perPage to obtain a complete list page.")
+            visible = {
+                r["id"]: r["contact"] for r in source["agents"]
+                if isinstance(r, dict) and type(r.get("id")) is int and 0 < r["id"] <= 9007199254740991
+                and isinstance(r.get("contact"), dict)
+            }
+            if not visible:
+                return []
+            rows = await client.get("agents/autocomplete", {"term": term.strip()})
+            if not isinstance(rows, list):
+                raise ValueError("Unexpected autocomplete response.")
+            matched = []
+            for row in rows:
+                if not isinstance(row, dict) or type(row.get("id")) is not int:
+                    continue
+                contact = visible.get(row["id"])
+                if contact and all(type(row.get(k)) is str and row[k] == contact.get(k) for k in ("name", "email")):
+                    matched.append({key: row[key] for key in ("id", "name", "email")})
+            return matched
+
+        return await run_tool("freshdesk_agents_autocomplete", client_factory, action)
