@@ -136,7 +136,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
 
         return await run_tool("freshdesk_canned_responses_list_responses", client_factory, action)
 
-    @mcp.tool(annotations=READ_ONLY, meta={"category": "support", "tags": ["canned-responses"], "requiresExplicitGrant": False})
+    @mcp.tool(annotations=READ_ONLY.model_copy(update={"destructiveHint": False}), meta={"category": "support", "tags": ["canned-responses"], "requiresExplicitGrant": False})
     async def freshdesk_canned_responses_get(folder_id: RecordId, id: RecordId) -> str:
         """Get one folder-visible canned response as plain text, excluding attachments and HTML."""
 

@@ -157,7 +157,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
 
         return await run_tool("freshdesk_agents_delete", client_factory, action)
 
-    @mcp.tool(annotations=READ_ONLY, meta={"category": "agents", "tags": ["autocomplete"], "requiresExplicitGrant": False})
+    @mcp.tool(annotations=READ_ONLY.model_copy(update={"destructiveHint": False}), meta={"category": "agents", "tags": ["autocomplete"], "requiresExplicitGrant": False})
     async def freshdesk_agents_autocomplete(
         term: Annotated[str, Field(min_length=1, max_length=254, description="Agent name or email prefix.")],
         page: Page_ = None,
