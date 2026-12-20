@@ -18,6 +18,7 @@ from typing import Annotated, Any
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+from .._json import MAX_CHARS, compact as encode
 from ..api_client import FreshdeskClient
 from ._common import (
     READ_ONLY,
@@ -134,3 +135,31 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
             return await client.get(f"canned_response_folders/{id}/responses")
 
         return await run_tool("freshdesk_canned_responses_list_responses", client_factory, action)
+
+    @mcp.tool(annotations=READ_ONLY, meta={"category": "support", "tags": ["canned-responses"], "requiresExplicitGrant": False})
+    async def freshdesk_canned_responses_get(folder_id: RecordId, id: RecordId) -> str:
+        """Get one folder-visible canned response as plain text, excluding attachments and HTML."""
+
+        def matches(row: Any) -> bool:
+            return (
+                isinstance(row, dict) and type(row.get("id")) is int and row["id"] == id
+                and type(row.get("folder_id")) is int and row["folder_id"] == folder_id
+            )
+
+        async def action(client: FreshdeskClient) -> dict:
+            rows = await client.get(f"canned_response_folders/{folder_id}/responses")
+            if isinstance(rows, list) and len(encode(rows)) <= MAX_CHARS:
+                for row in rows:
+                    if not matches(row):
+                        continue
+                    detail = await client.get(f"canned_responses/{id}")
+                    if not matches(detail):
+                        break
+                    visible = {"id": id, "folder_id": folder_id}
+                    for key in ("title", "content", "created_at", "updated_at"):
+                        if isinstance(detail.get(key), str) and detail[key] == row.get(key):
+                            visible[key] = detail[key]
+                    return visible
+            raise ValueError("Response not visible in the complete folder result.")
+
+        return await run_tool("freshdesk_canned_responses_get", client_factory, action)

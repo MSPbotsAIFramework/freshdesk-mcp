@@ -92,6 +92,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "freshdesk_canned_responses_list_folders": set(),
     "freshdesk_canned_responses_get_folder": ID,
     "freshdesk_canned_responses_list_responses": ID,
+    "freshdesk_canned_responses_get": {"folder_id", "id"},
 }
 # Irreversible or high-impact tools: gated by confirm: true.
 CONFIRMED_TOOLS = {

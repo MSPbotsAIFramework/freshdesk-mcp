@@ -95,6 +95,7 @@ DOMAINS: dict[str, tuple[str, list[str]]] = {
             "freshdesk_canned_responses_list_folders",
             "freshdesk_canned_responses_get_folder",
             "freshdesk_canned_responses_list_responses",
+            "freshdesk_canned_responses_get",
         ],
     ),
 }

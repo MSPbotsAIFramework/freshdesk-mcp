@@ -125,7 +125,9 @@ need `confirm: true`.
 | Agents | `freshdesk_agents_list` (email, state), `freshdesk_agents_get` (**id**), `freshdesk_agents_me`; **write**: `freshdesk_agents_create` (**email**, **ticket_scope**, type), `freshdesk_agents_update` (**id**); **confirm**: `freshdesk_agents_delete` (**id**) |
 | Groups | `freshdesk_groups_list`, `freshdesk_groups_get` (**id**); **write**: `freshdesk_groups_create` (**name**), `freshdesk_groups_update` (**id**); **confirm**: `freshdesk_groups_delete` (**id**) |
 | Knowledge base | `freshdesk_solutions_categories_list` / `_get`, `freshdesk_solutions_folders_list` (**category_id**) / `_get`, `freshdesk_solutions_articles_list` (**folder_id**) / `_get`; **write**: `..._categories_create` / `_update`, `..._folders_create` (**category_id**, **name**) / `_update`, `..._articles_create` (**folder_id**, **title**, **description**, **status**) / `_update`; **confirm**: `..._categories_delete`, `..._folders_delete`, `..._articles_delete` |
-| SLA and setup | `freshdesk_sla_list`, `freshdesk_business_hours_list`, `freshdesk_business_hours_get` (**id**), `freshdesk_canned_responses_list_folders`, `freshdesk_canned_responses_get_folder` (**id**), `freshdesk_canned_responses_list_responses` (**id**); **write**: `freshdesk_sla_create` (**name**), `freshdesk_sla_update` (**id**) |
+| SLA and setup | `freshdesk_sla_list`, `freshdesk_business_hours_list`, `freshdesk_business_hours_get` (**id**), `freshdesk_canned_responses_list_folders`, `freshdesk_canned_responses_get_folder` (**id**), `freshdesk_canned_responses_list_responses` (**id**), `freshdesk_canned_responses_get` (**folder_id**, **id**); **write**: `freshdesk_sla_create` (**name**), `freshdesk_sla_update` (**id**) |
+
+The [Freshdesk v2 canned response](https://developers.freshdesk.com/api/) lookup checks the complete folder list before reading one response. It rejects oversized lists and returns matching plain-text fields only.
 
 Errors come back as a JSON envelope instead of an exception:
 

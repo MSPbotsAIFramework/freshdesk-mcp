@@ -572,3 +572,21 @@ async def test_companies_autocomplete_has_a_count(monkeypatch):
     rec = Recorder({"companies/autocomplete": {"companies": [{"id": 1, "name": "Exa"}, {"id": 2, "name": "Exb"}]}})
     out = await _call(monkeypatch, rec, "freshdesk_companies_autocomplete", {"name": "Ex"})
     assert out == {"companies": [{"id": 1, "name": "Exa"}, {"id": 2, "name": "Exb"}], "count": 2, "has_more": False}
+
+
+@pytest.mark.parametrize("case", ["ok", "absent", "moved", "oversize", "other"])
+async def test_visible_response(monkeypatch, case):
+    row = {"id": 8, "folder_id": 7, "title": "hello", "content": "a" * (21000 if case == "oversize" else 1)}
+    detail = dict(row, content_html="omit", attachments=["hidden"], title="changed")
+    if case == "moved":
+        detail["folder_id"] = 9
+    if case == "other":
+        detail["id"] = 10
+    routes = {"GET canned_response_folders/7/responses": [] if case == "absent" else [row], "GET canned_responses/8": detail}
+    rec = Recorder(routes)
+    result = await _call(monkeypatch, rec, "freshdesk_canned_responses_get", {"folder_id": 7, "id": 8})
+    if case == "ok":
+        assert result == {"id": 8, "folder_id": 7, "content": "a"}
+    else:
+        assert result["error"]["code"] == "invalid_argument"
+    assert len(rec.requests) == (1 if case in ("absent", "oversize") else 2)
