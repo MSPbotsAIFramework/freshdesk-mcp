@@ -163,7 +163,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
         page: Page_ = None,
         perPage: PerPage = None,
     ) -> str:
-        """Suggest agents by name or email within an existing unfiltered agent list page."""
+        """Suggest agent IDs and names within an existing unfiltered agent list page."""
 
         async def action(client: FreshdeskClient) -> list:
             if not term.strip():
@@ -188,7 +188,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                     continue
                 contact = visible.get(row["id"])
                 if contact and all(type(row.get(k)) is str and row[k] == contact.get(k) for k in ("name", "email")):
-                    matched.append({key: row[key] for key in ("id", "name", "email")})
+                    matched.append({"id": row["id"], "name": row["name"]})
             return matched
 
         return await run_tool("freshdesk_agents_autocomplete", client_factory, action)

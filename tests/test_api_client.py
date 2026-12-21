@@ -586,7 +586,7 @@ async def test_visible_response(monkeypatch, case):
     rec = Recorder(routes)
     result = await _call(monkeypatch, rec, "freshdesk_canned_responses_get", {"folder_id": 7, "id": 8})
     if case == "ok":
-        assert result == {"id": 8, "folder_id": 7, "content": "a"}
+        assert result == {"id": 8, "folder_id": 7}
     else:
         assert result["error"]["code"] == "invalid_argument"
     assert len(rec.requests) == (1 if case in ("absent", "oversize") else 2)
@@ -605,7 +605,7 @@ async def test_agent_lookup(monkeypatch, case):
     if case == "oversize":
         assert res["error"]["code"] == "invalid_argument"
     else:
-        assert res == ([{"id": 1, **contact}] if case == "ok" else [])
+        assert res == ([{"id": 1, "name":"Agent"}] if case == "ok" else [])
     if case in {"empty", "oversize"}:
         assert len(rec.requests) == 1
     else:

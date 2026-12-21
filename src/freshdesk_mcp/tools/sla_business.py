@@ -138,7 +138,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
 
     @mcp.tool(annotations=READ_ONLY.model_copy(update={"destructiveHint": False}), meta={"category": "support", "tags": ["canned-responses"], "requiresExplicitGrant": False})
     async def freshdesk_canned_responses_get(folder_id: RecordId, id: RecordId) -> str:
-        """Get one folder-visible canned response as plain text, excluding attachments and HTML."""
+        """Get folder-visible response identifiers and timestamps without message content."""
 
         def matches(row: Any) -> bool:
             return (
@@ -156,7 +156,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                     if not matches(detail):
                         break
                     visible = {"id": id, "folder_id": folder_id}
-                    for key in ("title", "content", "created_at", "updated_at"):
+                    for key in ("created_at", "updated_at"):
                         if isinstance(detail.get(key), str) and detail[key] == row.get(key):
                             visible[key] = detail[key]
                     return visible
