@@ -34,5 +34,5 @@ async def test_server_hides_generated_tools_without_grant():
     names = {t.name for t in await create_mcp_server().list_tools()}
     assert not any(n.startswith("freshdesk_get_") or n.startswith("freshdesk_post_") for n in names)
     granted = {t.name for t in await create_mcp_server(check_grant=lambda n: True).list_tools()}
-    assert "freshdesk_get_tickets_by_id" in granted
+    assert "freshdesk_get_groups" in granted  # served class: read only
     assert names < granted
