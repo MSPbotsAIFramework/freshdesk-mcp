@@ -235,6 +235,8 @@ class FreshdeskClient:
             try:
                 return resp.json(), resp
             except ValueError:
+                if write:  # a 200 that is not JSON (e.g. an HTML page) confirms nothing
+                    raise _write_error(resp.status_code, detail="the answer was not JSON")
                 return {"raw_response": resp.text[:2000]}, resp
 
 

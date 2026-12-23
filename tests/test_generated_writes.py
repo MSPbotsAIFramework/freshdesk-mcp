@@ -303,3 +303,22 @@ async def test_408_on_a_change_is_upstream_error_not_retryable():
     HANDLER["fn"] = lambda req: httpx.Response(408, text="slow")
     err = _env(await _call(DELETE[0], **DELETE[1]))
     assert err["code"] == "upstream_error" and err["retryable"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", [WRITE, DELETE])
+async def test_write_with_non_json_200_is_unknown_and_not_retryable(call):
+    HANDLER["fn"] = lambda req: httpx.Response(200, text="<html>login</html>", headers={"content-type": "text/html"})
+    err = _env(await _call(call[0], **call[1]))
+    assert err["code"] == "upstream_error"
+    assert err["retryable"] is False
+    assert "Result unknown" in err["message"]
+    assert len(SEEN) == 1
+
+
+@pytest.mark.asyncio
+async def test_read_with_non_json_200_is_unchanged():
+    HANDLER["fn"] = lambda req: httpx.Response(200, text="<html>hi</html>", headers={"content-type": "text/html"})
+    out = await _call("freshdesk_get_tickets_by_id", id="5")
+    assert "error" not in json.loads(out)
+    assert "raw_response" in out
