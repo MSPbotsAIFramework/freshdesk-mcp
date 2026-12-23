@@ -227,3 +227,21 @@ def _error_message(resp: httpx.Response, path: str) -> str:
             parts.append(f"{field}: {item.get('message')}" if field else str(item.get("message")))
     text = " - ".join(p for p in parts if p and p != "None")
     return f"{fallback}: {text[:500]}" if text else fallback
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools (tools/generated.py): one generic request over FreshdeskClient.
+
+    Generated paths carry the documented "/api/v2" prefix, which FreshdeskClient already adds.
+    Only GET is retried on network errors/5xx; a 429 (refused before processing) may be retried
+    for any method; any other write is sent exactly once.
+    """
+
+    def __init__(self, client: FreshdeskClient) -> None:
+        self._client = client
+
+    async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
+        if not path.startswith("/api/v2/"):
+            raise FreshdeskError(400, "Invalid path")
+        payload, _resp = await self._client.request(method, path[len("/api/v2/"):], params=params, body=json_body)
+        return payload
