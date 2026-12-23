@@ -68,7 +68,7 @@ def test_no_confirm_and_every_change_is_described():
         if o["cls"] != "read":
             assert o["name"] in generated_notes.EFFECTS, o["name"]
             assert generated_notes.EFFECTS[o["name"]] in tool.description
-    assert G.SERVED == ("read",)
+    assert G.SERVED == ("read", "restricted_read", "write", "high_risk")
     assert G.UNTESTED is True
 
 
@@ -79,14 +79,17 @@ def test_effects_name_real_tools_only():
                 assert word in BY, word
 
 
-def test_secret_returning_operations_are_left_out():
-    assert "freshdesk_post_agents_by_id_api_keys" not in BY
-    assert not any(o["path"].endswith("/rotate") for o in OPS)
+def test_secret_returning_operations_are_registered_and_plain():
+    assert not G.NEVER_SERVED
+    assert G.PLAIN_SECRET_TOOLS == {"freshdesk_post_agents_by_id_api_keys", "freshdesk_post_agents_by_id_api_keys_by_api_key_id_rotate"}
+    for n in G.PLAIN_SECRET_TOOLS:
+        t = _APP._tool_manager.get_tool(n)
+        assert t.description.startswith("Returns a password / secret in plain text")
 
 
 def test_counts_cover_the_spec():
-    assert len(OPS) == 260
-    assert sum(o["cls"] in ("write", "high_risk") for o in OPS) == 143
+    assert len(OPS) == 262
+    assert sum(o["cls"] in ("write", "high_risk") for o in OPS) == 145
     assert sum(o["cls"] == "restricted_read" for o in OPS) == 52
 
 
@@ -246,3 +249,57 @@ async def test_import_upload_and_bad_base64():
     SEEN.clear()
     out = await _call("freshdesk_post_contacts_imports", body={"file": {"filename": "c.csv", "content_base64": "@@@"}})
     assert _env(out)["code"] == "invalid_argument" and not SEEN
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,arg,q", [("freshdesk_get_tickets", "order_by", "cf_vpn"), ("freshdesk_get_tickets", "include", "custom_fields"),
+                                        ("freshdesk_get_tickets", "filter", "password"), ("freshdesk_get_tickets_by_id", "include", "cf_x"),
+                                        ("freshdesk_get_contacts_autocomplete", "term", "cf_x"), ("freshdesk_get_email_mailboxes", "order_by", "smtp_password")])
+async def test_other_free_form_params_cannot_name_withheld_fields(name, arg, q):
+    args = {arg: q}
+    if "by_id" in name:
+        args["id"] = "1"
+    out = await _call(name, **args)
+    assert _env(out)["code"] == "invalid_argument" and not SEEN
+
+
+@pytest.mark.asyncio
+async def test_plain_secret_tool_returns_the_key_and_the_other_tools_do_not():
+    HANDLER["fn"] = lambda req: httpx.Response(201, json={"id": 7, "api_key": "KEY-123", "status": "active"})
+    out = await _call("freshdesk_post_agents_by_id_api_keys", id="3", body={"position": 1})
+    assert "KEY-123" in out
+    HANDLER["fn"] = lambda req: httpx.Response(200, json={"id": 7, "api_key": "KEY-123", "status": "active"})
+    out = await _call("freshdesk_get_agents_by_id_api_keys_by_api_key_id", id="3", api_key_id="7")
+    assert "KEY-123" not in out and "active" in out
+    out = await _call("freshdesk_patch_agents_by_id_api_keys_by_api_key_id", id="3", api_key_id="7", body={"enabled": False})
+    assert "KEY-123" not in out
+
+
+@pytest.mark.asyncio
+async def test_plain_secret_tool_error_does_not_echo_the_key():
+    HANDLER["fn"] = lambda req: httpx.Response(500, text="boom KEY-123")
+    out = await _call("freshdesk_post_agents_by_id_api_keys", id="3", body={"position": 1})
+    assert "Result unknown" in out and json.loads(out)["error"]["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_cursor_is_kept_and_explained():
+    HANDLER["fn"] = lambda req: httpx.Response(200, json={"records": [{"id": 1}], "next_token": "abc"})
+    out = await _call("freshdesk_get_custom_objects_schemas_by_schema_id_records", schema_id="9")
+    assert "abc" in out and "next_token" in out
+
+
+@pytest.mark.asyncio
+async def test_empty_200_on_a_change_is_unknown_but_204_is_ok():
+    HANDLER["fn"] = lambda req: httpx.Response(200, content=b"")
+    err = _env(await _call("freshdesk_put_tickets_by_id", id="5", body={"status": 2}))
+    assert "may already have been carried out" in err["message"] and err["retryable"] is False
+    HANDLER["fn"] = lambda req: httpx.Response(204)
+    assert json.loads(await _call(DELETE[0], **DELETE[1])) == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_408_on_a_change_is_upstream_error_not_retryable():
+    HANDLER["fn"] = lambda req: httpx.Response(408, text="slow")
+    err = _env(await _call(DELETE[0], **DELETE[1]))
+    assert err["code"] == "upstream_error" and err["retryable"] is False

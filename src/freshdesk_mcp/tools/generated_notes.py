@@ -3,7 +3,9 @@
 Appended to the tool description by generated.py. Written against the vendor's public API documentation.
 """
 
-EFFECTS = {'freshdesk_delete_admin_groups_by_id': 'Deletes the group; tickets assigned to it become unassigned. NOT recoverable.',
+EFFECTS = {'freshdesk_post_agents_by_id_api_keys': 'Creates a new API key for the agent; the answer carries the new key. Undo: revoke it with freshdesk_delete_agents_by_id_api_keys_by_api_key_id.',
+ 'freshdesk_post_agents_by_id_api_keys_by_api_key_id_rotate': 'Completes the rotation of one API key: the new key becomes the only valid one and the old key stops working. Cannot be undone.',
+ 'freshdesk_delete_admin_groups_by_id': 'Deletes the group; tickets assigned to it become unassigned. NOT recoverable.',
  'freshdesk_delete_admin_skills_by_id': 'Deletes the skill; skill-based assignment rules that use it stop matching. NOT recoverable.',
  'freshdesk_delete_admin_ticket_fields_by_id': 'Deletes the ticket field and ALL its values on every ticket. NOT recoverable.',
  'freshdesk_delete_admin_ticket_fields_by_id_sections_by_s_d7eb4f': 'Deletes the section of a ticket field. NOT recoverable.',
@@ -51,9 +53,8 @@ EFFECTS = {'freshdesk_delete_admin_groups_by_id': 'Deletes the group; tickets as
  'freshdesk_get_agents': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is changed.',
  'freshdesk_get_agents_autocomplete': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is changed.',
  'freshdesk_get_agents_by_id': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is changed.',
- 'freshdesk_get_agents_by_id_api_keys': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is changed.',
- 'freshdesk_get_agents_by_id_api_keys_by_api_key_id': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is '
-                                                      'changed.',
+ 'freshdesk_get_agents_by_id_api_keys': "Returns the metadata of an agent's API keys (id, status, dates); the key values are withheld. Reads only; nothing is changed.",
+ 'freshdesk_get_agents_by_id_api_keys_by_api_key_id': 'Returns the metadata of one API key of an agent (id, status, dates); the key value is withheld. Reads only; nothing is changed.',
  'freshdesk_get_agents_by_id_availability': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is changed.',
  'freshdesk_get_agents_me': 'Returns agents (names, emails, roles: personal data). Reads only; nothing is changed.',
  'freshdesk_get_audit_log_export_by_id': 'Returns the state of an export job and its download link; the file holds customer data. Reads '
@@ -345,3 +346,16 @@ EFFECTS = {'freshdesk_delete_admin_groups_by_id': 'Deletes the group; tickets as
  'freshdesk_put_time_entries_by_id': 'Changes: only the fields you send on one time entry. Undo: send the old values.',
  'freshdesk_put_time_entries_by_time_entry_id_toggle_timer': 'Changes: starts or stops the timer of a time entry (flips its state). Undo: '
                                                              'call again.'}
+
+# These two tools return a new API key in plain text; only their own answer carries it (never logged, never in errors).
+PLAIN_SECRET_TOOLS = frozenset({"freshdesk_post_agents_by_id_api_keys", "freshdesk_post_agents_by_id_api_keys_by_api_key_id_rotate"})
+NEVER_SERVED = frozenset()
+
+
+def describe(op):
+    if op["name"] in PLAIN_SECRET_TOOLS:
+        return "Returns a password / secret in plain text: the agent's API key. " + (op["summary"] or "")
+    return op["summary"]
+
+# paging cursor of the custom object records list; not a secret
+KEEP_KEYS = ("next_token",)

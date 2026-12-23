@@ -106,6 +106,8 @@ class FreshdeskError(Exception):
 
     def to_envelope(self) -> str:
         code, _ = classify_status(self.status_code)
+        if self.write and self.refused is False:
+            code = "upstream_error"  # outcome unknown, whatever the status (e.g. 408)
         return error_envelope(code, self.message, self.retryable)
 
 
@@ -330,5 +332,7 @@ class GeneratedClient:
         parts = to_multipart(json_body) if isinstance(json_body, dict) else None
         if parts is not None:
             json_body = _Multipart(*parts)
-        payload, _resp = await self._client.request(method, path[len("/api/v2/"):], params=params, body=json_body)
+        payload, resp = await self._client.request(method, path[len("/api/v2/"):], params=params, body=json_body)
+        if method != "GET" and payload is None and resp.status_code != 204:
+            raise _write_error(resp.status_code, detail="empty answer")  # no confirmation of the change
         return payload

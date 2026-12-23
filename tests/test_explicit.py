@@ -9,7 +9,8 @@ from starlette.testclient import TestClient
 
 from freshdesk_mcp.__main__ import build_http_app
 from freshdesk_mcp.server import create_mcp_server
-from freshdesk_mcp.tools import explicit
+from freshdesk_mcp.tools import explicit, generated as G
+from freshdesk_mcp.tools.generated_ops import NEVER_SERVED as NEVER
 from freshdesk_mcp.tools.generated_ops import OPS
 
 OPEN = {explicit.HEADER: "1"}
@@ -17,7 +18,11 @@ CREDS = {"X-Freshdesk-Domain": "acme", "X-Freshdesk-Api-Key": "key"}
 
 
 def _ops(cls):
-    return [o["name"] for o in OPS if o["cls"] == cls]
+    return [o["name"] for o in OPS if o["cls"] == cls and o["name"] not in NEVER]
+
+
+def _all():
+    return [o["name"] for o in OPS if o["name"] not in NEVER]
 
 
 @pytest.fixture
@@ -55,11 +60,11 @@ def test_listed_only_with_the_header(rpc):
     before = tools(rpc("tools/list"))
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(before)
-    assert new == set(_ops("read")) and new
+    assert new == set(_all()) and new
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in before} == before
     assert set(tools(rpc("tools/list"))) == set(before)
-    assert not set(before) & set(_ops("read"))  # no generated tool is visible without the header
+    assert not set(before) & set(_all())  # no generated tool is visible without the header
     assert not rpc.sent
 
 
@@ -73,10 +78,36 @@ def test_a_generated_read_is_refused_without_the_header_and_runs_with_it(rpc):
     assert len(rpc.sent) <= 1
 
 
-@pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_sensitive_reads(rpc, cls):
+@pytest.mark.parametrize("cls", ["read", "restricted_read", "write", "high_risk"])
+def test_every_class_is_listed_with_the_header_and_hidden_without(rpc, cls):
+    names = set(_ops(cls))
+    assert names
+    assert not names & set(tools(rpc("tools/list")))
     listed = tools(rpc("tools/list", headers=OPEN))
-    assert not set(_ops(cls)) & set(listed)
-    for name in _ops(cls):
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+    assert names <= set(listed)
+    assert all(listed[n]["_meta"][explicit.MARK] is True for n in names)
+    for name in sorted(names)[:5]:
+        refused = rpc("tools/call", {"name": name, "arguments": {}})
+        assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"]
     assert not rpc.sent
+
+
+def test_secret_returning_tools_are_listed_like_the_others(rpc):
+    assert not NEVER
+    listed = tools(rpc("tools/list", headers=OPEN))
+    for name in G.PLAIN_SECRET_TOOLS:
+        assert name in listed and listed[name]["_meta"][explicit.MARK] is True
+        assert listed[name]["description"].startswith("Returns a password / secret in plain text")
+        assert name not in tools(rpc("tools/list"))
+
+
+def test_every_operation_of_the_spec_is_present_or_never_served():
+    import pathlib
+    spec = pathlib.Path("/work/in/allspecs/freshdesk.oas.json")
+    if not spec.exists():
+        pytest.skip("spec not available")
+    have = {(o["method"], o["path"]) for o in OPS}
+    for path, item in json.loads(spec.read_text())["paths"].items():
+        for m, op in item.items():
+            if m in ("get", "post", "put", "patch", "delete") and not op.get("deprecated"):
+                assert (m.upper(), path) in have
