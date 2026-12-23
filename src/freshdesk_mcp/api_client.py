@@ -86,15 +86,45 @@ def classify_status(status_code: int) -> tuple[str, bool]:
     return "upstream_error", True
 
 
+# A write that failed this way never reached Freshdesk; any other failure without an answer may have.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
 class FreshdeskError(Exception):
-    def __init__(self, status_code: int, message: str):
+    """``write`` marks a failed change: only a 429 (not carried out) is ever reported as retryable."""
+
+    def __init__(self, status_code: int, message: str, *, write: bool = False, refused: bool | None = None):
         self.status_code = status_code
         self.message = message
+        self.write = write
+        self.refused = refused
         super().__init__(f"Freshdesk API error {status_code}: {message}")
 
+    @property
+    def retryable(self) -> bool:
+        return classify_status(self.status_code)[1] and (not self.write or self.status_code == 429)
+
     def to_envelope(self) -> str:
-        code, retryable = classify_status(self.status_code)
-        return error_envelope(code, self.message, retryable)
+        code, _ = classify_status(self.status_code)
+        if self.write and self.refused is False:
+            code = "upstream_error"  # outcome unknown, whatever the status (e.g. 408)
+        return error_envelope(code, self.message, self.retryable)
+
+
+def _write_error(status_code: int, *, sent: bool = True, detail: str = "") -> FreshdeskError:
+    """The error for a change that got no clear answer. It is sent once and never again."""
+    if not sent:
+        return FreshdeskError(0, "Could not connect to Freshdesk. The request was not sent.", write=True, refused=True)
+    what = f"Freshdesk answered HTTP {status_code}" if status_code else "Freshdesk did not answer"
+    if detail:
+        what += f" ({detail[:300]})"
+    return FreshdeskError(
+        status_code,
+        f"Result unknown: {what}. The change may already have been carried out. "
+        "Check in Freshdesk first; do not run it again before that.",
+        write=True,
+        refused=False,
+    )
 
 
 @dataclass(frozen=True)
@@ -157,13 +187,20 @@ class FreshdeskClient:
             t0 = time.monotonic()
             resp: httpx.Response | None = None
             error: FreshdeskError | None = None
+            exc: Exception | None = None
             try:
-                resp = await http.request(method, url, params=query, json=body, headers=headers)
+                if isinstance(body, _Multipart):
+                    form: dict[str, Any] = {}
+                    for k, v in body.fields:
+                        form.setdefault(k, []).append(v)
+                    resp = await http.request(method, url, params=query, data=form, files=body.files, headers=headers)
+                else:
+                    resp = await http.request(method, url, params=query, json=body, headers=headers)
                 status = resp.status_code
-            except httpx.TimeoutException:
-                status, error = 0, FreshdeskError(0, f"Timed out calling Freshdesk ({method} {path})")
+            except httpx.TimeoutException as e:
+                exc, status, error = e, 0, FreshdeskError(0, f"Timed out calling Freshdesk ({method} {path})")
             except httpx.RequestError as e:
-                status, error = 0, FreshdeskError(0, f"Network error calling Freshdesk ({method} {path}): {type(e).__name__}")
+                exc, status, error = e, 0, FreshdeskError(0, f"Network error calling Freshdesk ({method} {path}): {type(e).__name__}")
 
             logger.info(
                 "freshdesk_api method=%s path=%s status=%s ms=%d attempt=%d remaining=%s",
@@ -171,9 +208,10 @@ class FreshdeskClient:
                 resp.headers.get("X-Ratelimit-Remaining") if resp is not None else "-",
             )
 
-            # 429 is refused before processing, so any method may retry it; other
-            # failures are retried only for reads, so a write never runs twice.
-            retryable = status == 429 or (method == "GET" and (status == 0 or status >= 500))
+            # A change is sent once: after a 429, a timeout or a 5xx the caller decides, because
+            # Freshdesk may already have done it. Only reads are retried here.
+            write = method != "GET"
+            retryable = not write and (status in (0, 429) or status >= 500)
             if retryable and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
                 if time.monotonic() - started + delay < _CALL_BUDGET_SECONDS:
@@ -181,15 +219,24 @@ class FreshdeskClient:
                     await asyncio.sleep(delay)
                     continue
             if error is not None:
+                if write:
+                    raise _write_error(0, sent=not isinstance(exc, _NOT_SENT)) from exc
                 raise error
             assert resp is not None
-            if resp.status_code >= 400:
-                raise FreshdeskError(resp.status_code, _error_message(resp, path))
+            # An unfollowed redirect is no confirmation of a change either.
+            if resp.status_code >= 400 or (write and resp.status_code >= 300):
+                if write and (resp.status_code >= 500 or resp.status_code == 408 or resp.status_code < 400):
+                    raise _write_error(resp.status_code, detail=_error_message(resp, path))
+                if write and resp.status_code == 429:
+                    raise FreshdeskError(429, "Rate limited (HTTP 429). The change was NOT carried out. Wait a little, then send it again.", write=True, refused=True)
+                raise FreshdeskError(resp.status_code, _error_message(resp, path), write=write)
             if not resp.content or not resp.content.strip():
                 return None, resp
             try:
                 return resp.json(), resp
             except ValueError:
+                if write:  # a 200 that is not JSON (e.g. an HTML page) confirms nothing
+                    raise _write_error(resp.status_code, detail="the answer was not JSON")
                 return {"raw_response": resp.text[:2000]}, resp
 
 
@@ -227,3 +274,67 @@ def _error_message(resp: httpx.Response, path: str) -> str:
             parts.append(f"{field}: {item.get('message')}" if field else str(item.get("message")))
     text = " - ".join(p for p in parts if p and p != "None")
     return f"{fallback}: {text[:500]}" if text else fallback
+
+
+def _is_file(v: Any) -> bool:
+    return isinstance(v, dict) and isinstance(v.get("filename"), str) and isinstance(v.get("content_base64"), str)
+
+
+def _file_part(v: dict) -> tuple[str, bytes, str]:
+    try:
+        raw = base64.b64decode(v["content_base64"], validate=True)
+    except ValueError:
+        raise FreshdeskError(400, f"content_base64 of {v['filename']!r} is not valid base64") from None
+    return v["filename"], raw, v.get("content_type") or "application/octet-stream"
+
+
+def to_multipart(body: dict) -> tuple[dict[str, Any], list[tuple[str, tuple[str, bytes, str]]]] | None:
+    """Freshdesk's multipart form (attachments, imports) from a JSON body, or None when the body holds no file.
+
+    A file is {"filename", "content_base64", "content_type"?}. Other values follow Freshdesk's form style:
+    lists repeat as key[], objects as key[sub]. Returns (form fields as a list of pairs, files)."""
+    files: list[tuple[str, tuple[str, bytes, str]]] = []
+    fields: list[tuple[str, str]] = []
+
+    def walk(key: str, v: Any) -> None:
+        if _is_file(v):
+            files.append((key, _file_part(v)))
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(f"{key}[{k}]", x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(key + "[]", x)
+        elif v is not None:
+            fields.append((key, "true" if v is True else "false" if v is False else str(v)))
+
+    for k, v in body.items():
+        walk(k, v)
+    return (fields, files) if files else None  # type: ignore[return-value]
+
+
+class _Multipart:
+    def __init__(self, fields: list, files: list) -> None:
+        self.fields, self.files = fields, files
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools (tools/generated.py): one generic request over FreshdeskClient.
+
+    Generated paths carry the documented "/api/v2" prefix, which FreshdeskClient already adds.
+    Only reads are retried; a write is sent exactly once, whatever the answer (a 429 is reported as not carried out).
+    """
+
+    def __init__(self, client: FreshdeskClient) -> None:
+        self._client = client
+
+    async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
+        if not path.startswith("/api/v2/"):
+            raise FreshdeskError(400, "Invalid path")
+        parts = to_multipart(json_body) if isinstance(json_body, dict) else None
+        if parts is not None:
+            json_body = _Multipart(*parts)
+        payload, resp = await self._client.request(method, path[len("/api/v2/"):], params=params, body=json_body)
+        if method != "GET" and payload is None and resp.status_code != 204:
+            raise _write_error(resp.status_code, detail="empty answer")  # no confirmation of the change
+        return payload
